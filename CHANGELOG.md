@@ -11,6 +11,58 @@ and its section below is kept as the record of that. `.github/workflows/release-
 enforces the first two on every tag push; the checklist in `RELEASING.md` covers
 the rest.
 
+## [0.2.0] - 2026-12-24
+
+### Fixed
+
+- Assistant messages lose their framed avatar and paper card on DSH 0.3. The host
+  names its markdown container with a CSS-module class that ends at `_markdown`
+  (`G5Nw3G_markdown` on `0.3.0-rc.4`, `GRA1Wq_markdown` on `0.3.0-rc.5`), and the
+  skin only matched classes with something after that suffix — so the decoration
+  anchor, and every card rule keyed on it, was dead. The selector now matches the
+  suffix in all three shapes it can take, which also survives the host rehashing the
+  class between builds.
+- Region detection is no longer hijacked by the legacy `data-pane` attributes that
+  community plugins stamp onto the modern shell's layout columns
+  (`[class*="centerCol"] → data-pane="conversation"` and friends). The skin treated
+  them as the pre-0.2 layout and resolved through them first, which made the
+  conversation region the whole centre column and the details region the collapsed
+  right column. On screen that meant plugin pages such as Task Board were painted with
+  the workspace backdrop, lace and character stage, and a closed right panel still
+  carried the details decoration and its empty-state hook. The host's own structure
+  now wins, and the legacy attributes are consulted only on a shell that has no slot
+  anchors at all.
+- The theme token layer never applied. `ctx.get('theme')` ran once while the skin
+  activated, before the theme plugin provided its service, so the override was
+  silently skipped and the host's stock brand colour showed wherever the skin's own
+  per-pane rules did not reach. The layer is now registered through `ctx.inject`,
+  which parks it until the service exists.
+- The composer statistics strip is the dock element itself. The host renders the
+  `conversation.composer.dock` slot anchor beside its context meter inside
+  `[data-composer-dock]`, so styling only the anchor left the meter's reading
+  floating outside the paper strip. The strip now covers both, with a gold hairline
+  between the stat pills.
+
+### Changed
+
+- Only the standalone plugin form is maintained from this version on. The asset form
+  that the skin center loads is no longer updated from this repository: the
+  marketplace entry stays at `1.0.x` and receives no further releases. Existing
+  marketplace installs keep working but will not receive fixes; switching to the
+  plugin means disabling or removing the asset form first, since enabling both
+  stacks their rendering. The two-form anchor parity test goes with it; the
+  dead-anchor guard for this form stays.
+
+### Verified
+
+- Live on DSH `0.3.0-rc.4` (web profile): the hero page, a real transcript, the trace
+  view, the right panel open and closed, the collapsed sidebar rail, the settings
+  dialog, a plugin page, and the running-status takeover mounted from the host's own
+  0.3 markup. `0.3.0-rc.5` (the desktop client's bundled runtime) was audited at
+  package level: none of the host markers the skin depends on changed between the two
+  builds.
+- 80 tests green, `tsc --noEmit` clean.
+
 ## [0.1.8] - 2026-10-26
 
 ### Fixed

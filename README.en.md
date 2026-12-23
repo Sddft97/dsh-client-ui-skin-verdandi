@@ -25,21 +25,9 @@
 
 ## Installation
 
-Verdandi ships in two forms; pick one for your setup. **Do not enable both at the same time** — they load the same visuals through different mechanisms, and enabling both stacks their rendering.
+From 0.2.0 on, Verdandi maintains **only the standalone plugin** form.
 
-### Option 1: skin marketplace (recommended)
-
-For dsh `0.1.7-rc.2+` setups with the skin center installed. The skin center is [`@linxin666/dsh-client-ui-skin-center`](https://github.com/zhu1090093659/dsh-skins) (source at [zhu1090093659/dsh-skins](https://github.com/zhu1090093659/dsh-skins), shipped with the dsh-web bundle) — it provides the skin list / try-on / apply as a first-class settings section and is the single loader for all skins:
-
-1. Open “Settings → 皮肤 (Skin)” and find “薇儿丹蒂 · 纯白圣誓 (Verdandi · White Vow)” in the skin list.
-2. Click 试穿 (try on) for an instant, uncommitted preview; click 应用 (apply) to persist — the page refreshes itself.
-3. The skin installs as a pure asset directory into the DSH home. **No install command, no restart** — reopening the skin card or refreshing the page picks it up.
-
-The marketplace version (`1.0.x`) is independent of the npm plugin version (`0.1.x`); marketplace updates are also done by re-downloading there.
-
-### Option 2: standalone plugin
-
-For setups without the skin center ([`@linxin666/dsh-client-ui-skin-center`](https://github.com/zhu1090093659/dsh-skins)), or if you prefer npm versioning and command-line updates.
+### Standalone plugin (the only maintained channel)
 
 Install from npm:
 
@@ -55,9 +43,16 @@ dsh plugin --profile web add github:Sddft97/dsh-client-ui-skin-verdandi
 
 After installation, enable “Verdandi · White Vow” in the plugin/skin manager and press `Ctrl+F5` to force-refresh the page.
 
+> On the desktop client, install into the `desktop` profile. That profile is managed by the application itself, so `dsh plugin --profile desktop` is refused — install or update it from the in-app plugin manager.
+
+### No longer maintained: skin marketplace (asset form)
+
+Through 0.1.x this repository also shipped an “asset form” loaded by the skin center [`@linxin666/dsh-client-ui-skin-center`](https://github.com/zhu1090093659/dsh-skins) (source at [zhu1090093659/dsh-skins](https://github.com/zhu1090093659/dsh-skins), shipped with the dsh-web bundle). **From 0.2.0 that form is no longer updated from this repository**: “薇儿丹蒂 · 纯白圣誓 (Verdandi · White Vow)” in the skin marketplace stays at 1.0.x and receives no further releases.
+
+Setups already installed through the skin marketplace keep working, but they will not receive fixes. To follow new versions, switch to the standalone plugin above and **disable or remove the asset form in the skin center first** — the two load the same visuals through different mechanisms, and enabling both stacks their rendering.
+
 ### Notes
 
-- When one form is enabled, make sure the other stays disabled.
 - Full skins modify many of the same host surfaces, so keep only one enabled at a time.
 
 ## Appearance modes
@@ -65,10 +60,6 @@ After installation, enable “Verdandi · White Vow” in the plugin/skin manage
 Choose Light, Dark, or Follow System under “Settings → General → Appearance” in DSH. If DSH is set to a fixed appearance, changing only the browser or operating-system theme will not override it.
 
 ## Update and uninstall
-
-**Skin marketplace install**: update by re-downloading in the skin marketplace; uninstall from the skin list, or delete `skins/verdandi/` under the DSH home and refresh the page.
-
-**Plugin install**:
 
 ```powershell
 # Update
@@ -78,9 +69,11 @@ dsh plugin --profile web update @hjbztlbr/dsh-client-ui-skin-verdandi
 dsh plugin --profile web remove @hjbztlbr/dsh-client-ui-skin-verdandi
 ```
 
+Refresh the page after uninstalling. For setups still on the skin-marketplace asset form: uninstall from the skin list, or delete `skins/verdandi/` under the DSH home.
+
 ## Compatibility
 
-- Tested with the DeepSeek Harness `0.1.5-rc.1`, `0.1.7-rc.2`, `0.2.0-rc.2`, `0.2.1-rc.2` and `0.2.1-rc.3` Web profiles (`0.2.1-rc.3` also covers the desktop client's bundled runtime); the asset form was ported to skin-center 1.0.4 and live-verified on `0.2.1-rc.3`, with the two-form anchor parity guarded by the test suite (74 tests, `tsc --noEmit` clean). This round (0.1.8) ports the 0.2-shell region adapter -- candidate-selector resolution with the skin's own `data-verdandi-pane` stamp, right-panel closed-state gating, per-region release on DOM handoff -- restores the stock one-row composer stats, removes the capsule rings the stock shell never draws (the file-manager split control keeps its capsule), and renders the avatars as pre-composed framed assets. The 0.1.7 header/trigger/clock-row work, the 0.2.0 running-status takeover (`[data-chat-running]`; **a 0.2.0 capability** -- earlier shells keep the stock status) and the macOS drag handling are unchanged and stay covered.
+- Tested with the DeepSeek Harness `0.1.5-rc.1`, `0.1.7-rc.2`, `0.2.0-rc.2`, `0.2.1-rc.2`, `0.2.1-rc.3` and `0.3.0-rc.4` Web profiles; the `0.3.0-rc.5` desktop bundled runtime was audited at package level and shows no host-structure change. This round (0.2.0) fixes assistant messages losing their avatar and paper card on 0.3 -- the host's markdown class now ends at `_markdown`, which the old selector could not match; stops the region adapter from being hijacked by the legacy `data-pane` attributes community plugins stamp onto the layout columns, so the conversation resolves to the conversation root again, plugin pages no longer get the workspace backdrop and character stage, and a collapsed right column carries no decoration; registers the theme token layer only once the `theme` service exists, so the brand colour finally applies outside the panes; and makes the composer statistics strip the whole dock, bringing the context meter onto the same sheet. The 0.1.8 region adapter, the 0.1.7 header/trigger/clock-row work, the 0.2.0 running-status takeover (`[data-chat-running]`; **a 0.2.0 capability** -- earlier shells keep the stock status) and the macOS drag handling are unchanged and stay covered.
 - Uses scoped compatibility styles for better-sidebar, AionUI, SSH, Cordis, `.xterm`, and settings portals without replacing terminal ANSI colors or broad system tokens.
 - Decorative avatars and character artwork are hidden at smaller viewport sizes so controls and text remain usable.
 
