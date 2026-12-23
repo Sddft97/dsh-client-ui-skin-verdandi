@@ -171,7 +171,7 @@ describe('verdandi compatibility guardrails', () => {
 
   it('hangs the framed wedding portrait in a responsive gutter without shortening the paper card', () => {
     expect(CSS).toMatch(/assistant-avatar'[\s\S]*?--vd-art-bridal-avatar-framed/)
-    expect(CSS).toMatch(/conversation\.chat\.node'\] \[class\*='_markdown_'\]:has\([\s\S]*?assistant-avatar'[\s\S]*?margin-left: 0/)
+    expect(CSS).toMatch(/conversation\.chat\.node'\] :is\(\[class\*='_markdown_'\],\[class\$='_markdown'\],\[class\*='_markdown '\]\):has\([\s\S]*?assistant-avatar'[\s\S]*?margin-left: 0/)
     expect(CSS).not.toMatch(/assistant-avatar'[\s\S]*?margin-left:\s*[1-9]\d*px/)
     expect(CSS).toMatch(/assistant-avatar'[\s\S]*?left: -60px/)
     expect(CSS).not.toMatch(/assistant-avatar'[\s\S]*?padding-left: 76px/)
@@ -379,21 +379,23 @@ describe('verdandi compatibility guardrails', () => {
   })
 
   it('lays the composer statistics out on one stock row', () => {
-    // The dock is a single flex row now, like the stock shell: detailed mode's
-    // two stat anchors and compact mode's one share the same line, and the live
-    // tps element keeps its stock seat at the far end via margin-left: auto.
-    expect(CSS).toMatch(/\[data-slot='conversation\.composer\.dock'\]\s*\{[\s\S]*?display: flex !important/)
-    expect(CSS).toMatch(/\[data-slot='conversation\.composer\.dock'\]\s*\{[\s\S]*?align-items: center/)
+    // The strip is the dock itself, so the slot anchor and the host's context
+    // meter share one sheet; the slot anchor keeps a single flex row, detailed
+    // mode's two stat anchors and compact mode's one share the same line, and the
+    // live tps element keeps its stock seat at the far end via margin-left: auto.
+    expect(CSS).toMatch(/\[data-composer-dock\]\s*\{[\s\S]*?margin: 3px auto 0[\s\S]*?border-radius: 12px 12px 14px 14px/)
+    expect(CSS).toMatch(/\[data-composer-dock\]::before[\s\S]*?--vd-art-ring-tag/)
+    expect(CSS).toMatch(/\[data-composer-dock\]::after[\s\S]*?--vd-art-official-sacred-tree/)
+    expect(CSS).toMatch(/\[data-slot='conversation\.composer\.dock'\]\s*\{[\s\S]*?display: flex !important[\s\S]*?align-items: center/)
     expect(CSS).not.toMatch(/display: grid !important/)
     expect(CSS).not.toMatch(/grid-template-columns/)
     expect(CSS).not.toMatch(/\[data-slot='conversation\.composer\.dock'\] > :first-child/)
-    expect(CSS).toMatch(/\[data-slot='conversation\.composer\.dock'\]\s*\{[\s\S]*?margin: 3px auto 0[\s\S]*?border-radius: 12px 12px 14px 14px/)
     expect(CSS).toMatch(/\[data-slot='conversation\.composer\.dock'\] > \[data-dsh-live-tps\]\s*\{[^}]*margin-left: auto/)
     expect(CSS).toMatch(/\[data-slot='conversation\.composer\.dock'\] > :not\(\[role='tooltip'\]\)[\s\S]*?margin: 0 !important/)
-    expect(CSS).toMatch(/\[data-slot='conversation\.composer\.dock'\] > :not\(\[role='tooltip'\]\)[\s\S]*?background: transparent !important/)
+    expect(CSS).toMatch(/\[data-slot='conversation\.composer\.dock'\] > :not\(\[role='tooltip'\]\)[\s\S]*?background: none !important/)
     expect(CSS).toMatch(/\[data-slot='conversation\.composer\.dock'\] > \[role='tooltip'\][\s\S]*?z-index: 30/)
-    expect(CSS).toMatch(/conversation\.composer\.dock'\]::before[\s\S]*?--vd-art-ring-tag/)
-    expect(CSS).toMatch(/conversation\.composer\.dock'\]::after[\s\S]*?--vd-art-official-sacred-tree/)
+    // the dock's other occupant joins the same sheet instead of floating beside it
+    expect(CSS).toMatch(/\[data-composer-dock\] > \*:not\(\[data-slot\]\)/)
   })
 
   it('switches the empty details relic to the sequence sword on the trace view', () => {

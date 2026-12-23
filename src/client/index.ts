@@ -166,27 +166,50 @@ const layoutProperties = [
   '--vd-conversation-header-height',
 ] as const
 
+/**
+ * Region candidates, most specific first.
+ *
+ * The legacy `data-pane` attributes come last on purpose. They are not the
+ * host's own: community shims stamp them onto the modern shell's layout columns
+ * (`[class*="centerCol"] → data-pane="conversation"` and friends), so on a
+ * 0.2+ shell they name the whole column rather than the conversation root or
+ * the right panel. Resolving through them painted the workspace treatment over
+ * plugin pages and decorated a collapsed right column. They stay as the
+ * fallback for pre-0.2 shells, the only layout they actually describe.
+ */
 const REGION_SELECTORS = {
-  sidebar: ["[data-pane='sidebar']", "[class*='_sidebarCol']", ":has(> [data-slot='sidebar'])"],
-  conversation: ["[data-pane='conversation']", "[data-slot='main.conversation'] > *", ":has(> [data-slot='conversation.header'])"],
-  details: ["[data-pane='details']", '[data-sidebar-right-panel]', "[data-slot='rightbar'] > *"],
+  sidebar: ["[class*='_sidebarCol']", ":has(> [data-slot='sidebar'])", "[data-pane='sidebar']"],
+  conversation: ["[data-slot='main.conversation'] > *", ":has(> [data-slot='conversation.header'])", "[data-pane='conversation']"],
+  details: ['[data-sidebar-right-panel]', "[data-slot='rightbar'] > *", "[data-pane='details']"],
 } as const
+const LEGACY_PANE_SELECTOR = /^\[data-pane='/
+/** A shell that mounts its panes under slot anchors; the legacy attributes are shim artefacts there. */
+const MODERN_SHELL_SELECTOR = "[data-slot='main']"
 type RegionName = keyof typeof REGION_SELECTORS
 type Regions = Record<RegionName, HTMLElement | null>
 
 function resolveRegions(): Regions {
+  const modernShell = document.querySelector(MODERN_SHELL_SELECTOR) !== null
   const regions = {} as Regions
   for (const name of Object.keys(REGION_SELECTORS) as RegionName[]) {
     let found: HTMLElement | null = null
     for (const selector of REGION_SELECTORS[name]) {
+      if (modernShell && LEGACY_PANE_SELECTOR.test(selector)) continue
       found = Array.from(document.querySelectorAll<HTMLElement>(selector))
         .find((element) => window.getComputedStyle(element).display !== 'contents') ?? null
       if (found) break
     }
-    // The right panel stays mounted as a transparent overlay while closed.
-    if (name === 'details' && (!isRendered(found)
-      || (found.hasAttribute('data-sidebar-right-panel') && !found.hasAttribute('data-sidebar-right-open')))) {
-      found = null
+    // The right panel stays mounted as a transparent overlay while closed, and a
+    // fallback region may be the column that holds it rather than the panel.
+    if (name === 'details') {
+      const panel = found === null
+        ? null
+        : found.matches('[data-sidebar-right-panel]')
+          ? found
+          : found.querySelector<HTMLElement>('[data-sidebar-right-panel]')
+      if (!isRendered(found) || (panel !== null && !panel.hasAttribute('data-sidebar-right-open'))) {
+        found = null
+      }
     }
     regions[name] = found
   }
@@ -315,7 +338,7 @@ function ensureWeddingDecorations(
   // markdown of their own; decorating those puts a second and third avatar inside
   // the expanded blocks, where the skin never meant to draw one.
   for (const markdown of conversation?.querySelectorAll<HTMLElement>(
-    "[data-chat-flow-kind='assistant-step'] [data-slot='conversation.chat.node'] [class*='_markdown_']",
+    "[data-chat-flow-kind='assistant-step'] [data-slot='conversation.chat.node'] :is([class*='_markdown_'],[class$='_markdown'],[class*='_markdown '])",
   ) ?? []) {
     if (markdown.closest("[class*='thinkBody'], [data-step-process-body]")) continue
     ensureDecoration(markdown, 'assistant-avatar')
@@ -509,13 +532,20 @@ function restoreAttribute(element: HTMLElement, name: string, previous: string |
 
 export function apply(ctx: Context): void {
   const body = document.body
-  const theme = ctx.get('theme') as ThemeRuntimeLike | undefined
-  if (typeof theme?.overrideTokens === 'function') {
-    ctx.effect(
+  // The theme service is provided by a client plugin that may activate after
+  // this one, so a one-shot `ctx.get('theme')` here silently misses it and the
+  // skin renders on the host's stock brand tokens. `ctx.inject` parks the layer
+  // until the service exists and re-runs it if the provider is replaced, while
+  // keeping the override optional: a host without the theme plugin never runs
+  // the callback.
+  ctx.inject(['theme'], (themeCtx) => {
+    const theme = themeCtx.get('theme') as ThemeRuntimeLike | undefined
+    if (typeof theme?.overrideTokens !== 'function') return
+    themeCtx.effect(
       () => theme.overrideTokens(THEME_SOURCE, THEME_TOKENS),
       'ui-skin-verdandi: official theme token layer',
     )
-  }
+  })
   const previousAttributes = new Map<string, string | null>([
     [SKIN_ATTR, body.getAttribute(SKIN_ATTR)],
     [WORKSPACE_ATTR, body.getAttribute(WORKSPACE_ATTR)],

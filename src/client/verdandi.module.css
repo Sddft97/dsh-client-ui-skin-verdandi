@@ -1199,7 +1199,7 @@ body[data-dsh-verdandi][data-ds-dark-theme] [data-verdandi-pane='conversation'] 
   border-left-color: #d5788b;
 }
 
-body[data-dsh-verdandi] [data-slot='conversation.chat.node'] [class*='_markdown_'] {
+body[data-dsh-verdandi] [data-slot='conversation.chat.node'] :is([class*='_markdown_'],[class$='_markdown'],[class*='_markdown ']) {
   position: relative;
   overflow: hidden;
   color: var(--vd-ink);
@@ -1212,7 +1212,7 @@ body[data-dsh-verdandi] [data-slot='conversation.chat.node'] [class*='_markdown_
   backdrop-filter: blur(5px);
 }
 
-body[data-dsh-verdandi] [data-slot='conversation.chat.node'] [class*='_markdown_']::before {
+body[data-dsh-verdandi] [data-slot='conversation.chat.node'] :is([class*='_markdown_'],[class$='_markdown'],[class*='_markdown '])::before {
   content: '';
   position: absolute;
   inset: 5px;
@@ -1221,7 +1221,7 @@ body[data-dsh-verdandi] [data-slot='conversation.chat.node'] [class*='_markdown_
   pointer-events: none;
 }
 
-body[data-dsh-verdandi] [data-slot='conversation.chat.node'] [class*='_markdown_']::after {
+body[data-dsh-verdandi] [data-slot='conversation.chat.node'] :is([class*='_markdown_'],[class$='_markdown'],[class*='_markdown '])::after {
   content: '';
   position: absolute;
   right: 7px;
@@ -1235,7 +1235,7 @@ body[data-dsh-verdandi] [data-slot='conversation.chat.node'] [class*='_markdown_
   pointer-events: none;
 }
 
-body[data-dsh-verdandi] [data-slot='conversation.chat.node'] [class*='_markdown_']:has(
+body[data-dsh-verdandi] [data-slot='conversation.chat.node'] :is([class*='_markdown_'],[class$='_markdown'],[class*='_markdown ']):has(
   > [data-verdandi-decoration='assistant-avatar']
 ) {
   position: relative;
@@ -1243,7 +1243,7 @@ body[data-dsh-verdandi] [data-slot='conversation.chat.node'] [class*='_markdown_
   overflow: visible;
 }
 
-body[data-dsh-verdandi] [data-slot='conversation.chat.node'] [class*='_markdown_'] > [data-verdandi-decoration='assistant-avatar'] {
+body[data-dsh-verdandi] [data-slot='conversation.chat.node'] :is([class*='_markdown_'],[class$='_markdown'],[class*='_markdown ']) > [data-verdandi-decoration='assistant-avatar'] {
   position: absolute;
   z-index: 2;
   top: 7px;
@@ -1278,7 +1278,7 @@ body[data-dsh-verdandi] [data-slot='conversation.chat.node'] > [class*='_userRow
   box-shadow: 0 5px 16px rgba(62, 17, 29, 0.07);
 }
 
-body[data-dsh-verdandi][data-ds-dark-theme] [data-slot='conversation.chat.node'] [class*='_markdown_'],
+body[data-dsh-verdandi][data-ds-dark-theme] [data-slot='conversation.chat.node'] :is([class*='_markdown_'],[class$='_markdown'],[class*='_markdown ']),
 body[data-dsh-verdandi][data-ds-dark-theme] [data-slot='conversation.chat.node'] > [class*='_userRow'] [class*='_bubble'] {
   color: var(--vd-ink);
   background: color-mix(in srgb, var(--vd-paper-solid) 88%, transparent);
@@ -1298,7 +1298,7 @@ body[data-dsh-verdandi][data-ds-dark-theme] [data-slot='conversation.chat.node']
    a borderless message; here the message is a paper card, and the bleed reads as
    content escaping the card. Keep the wrapper inside the card and let the cells
    wrap the way a narrower table does, so the gold border always contains it. */
-body[data-dsh-verdandi] [data-slot='conversation.chat.node'] [class*='_markdown_'] [class*='md-table-wide'] {
+body[data-dsh-verdandi] [data-slot='conversation.chat.node'] :is([class*='_markdown_'],[class$='_markdown'],[class*='_markdown ']) [class*='md-table-wide'] {
   width: 100%;
   max-width: 100%;
   margin-left: 0;
@@ -1307,7 +1307,7 @@ body[data-dsh-verdandi] [data-slot='conversation.chat.node'] [class*='_markdown_
   overflow-x: auto;
 }
 
-body[data-dsh-verdandi] [data-slot='conversation.chat.node'] [class*='_markdown_'] [class*='md-table-wide'] > table {
+body[data-dsh-verdandi] [data-slot='conversation.chat.node'] :is([class*='_markdown_'],[class$='_markdown'],[class*='_markdown ']) [class*='md-table-wide'] > table {
   width: 100%;
   max-width: 100%;
 }
@@ -2334,18 +2334,23 @@ body[data-dsh-verdandi] [data-composer-card] :is(
   opacity: 0.58;
 }
 
-body[data-dsh-verdandi] [data-slot='conversation.composer.dock'] {
-  display: flex !important;
-  align-items: center;
+/* The dock is the host's own element: it carries `data-composer-dock` and
+   renders the `conversation.composer.dock` slot anchor beside its context
+   meter. The paper strip is the dock, so both occupants sit on one sheet and
+   the slot anchor keeps only the row layout. Anchoring the strip on the slot
+   alone left the meter floating outside it. */
+body[data-dsh-verdandi] [data-composer-dock] {
   position: relative;
   isolation: isolate;
-  overflow: visible;
-  gap: 8px;
-  align-self: center;
-  width: min(100%, 780px);
   box-sizing: border-box;
+  width: max-content;
+  max-width: 100%;
   margin: 3px auto 0;
   padding: 7px 14px 8px 42px;
+  align-self: center;
+  justify-content: flex-start;
+  gap: 14px;
+  overflow: visible;
   color: var(--vd-ink-muted);
   background: color-mix(in srgb, var(--vd-paper-solid) 92%, transparent);
   border: 1px solid color-mix(in srgb, var(--vd-gold) 42%, var(--vd-line));
@@ -2355,7 +2360,7 @@ body[data-dsh-verdandi] [data-slot='conversation.composer.dock'] {
   line-height: 1.45;
 }
 
-body[data-dsh-verdandi] [data-slot='conversation.composer.dock']::before {
+body[data-dsh-verdandi] [data-composer-dock]::before {
   content: '';
   position: absolute;
   z-index: 1;
@@ -2369,7 +2374,7 @@ body[data-dsh-verdandi] [data-slot='conversation.composer.dock']::before {
   pointer-events: none;
 }
 
-body[data-dsh-verdandi] [data-slot='conversation.composer.dock']::after {
+body[data-dsh-verdandi] [data-composer-dock]::after {
   content: '';
   position: absolute;
   z-index: 0;
@@ -2384,6 +2389,24 @@ body[data-dsh-verdandi] [data-slot='conversation.composer.dock']::after {
   pointer-events: none;
 }
 
+body[data-dsh-verdandi] [data-slot='conversation.composer.dock'] {
+  position: relative;
+  z-index: 2;
+  display: flex !important;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  min-width: 0;
+  flex: 1 1 auto;
+  width: auto !important;
+  margin: 0 !important;
+  padding: 0 !important;
+  background: none !important;
+  border: 0 !important;
+  border-radius: 0 !important;
+  box-shadow: none !important;
+}
+
 body[data-dsh-verdandi] [data-slot='conversation.composer.dock'] > :not([role='tooltip']) {
   position: relative;
   z-index: 2;
@@ -2392,13 +2415,21 @@ body[data-dsh-verdandi] [data-slot='conversation.composer.dock'] > :not([role='t
   margin: 0 !important;
   padding: 2px 6px !important;
   color: inherit;
-  background: transparent !important;
+  background: none !important;
   border: 0 !important;
+  white-space: nowrap;
 }
 
 /* One row, like the stock dock: every stat pill sits on the same baseline
    (detailed mode ships two anchors, compact mode one — both stay a single
-   line), and the live tps element keeps its stock seat at the far end. */
+   line), a gold hairline separates them, and the live tps element keeps its
+   stock seat at the far end. */
+body[data-dsh-verdandi] [data-slot='conversation.composer.dock'] > :not(:first-child, [role='tooltip']) {
+  text-align: left;
+  padding-left: 14px !important;
+  border-left: 1px solid color-mix(in srgb, var(--vd-gold) 30%, transparent) !important;
+}
+
 body[data-dsh-verdandi] [data-slot='conversation.composer.dock'] > [data-dsh-live-tps] {
   margin-left: auto;
   text-align: right;
@@ -2407,6 +2438,45 @@ body[data-dsh-verdandi] [data-slot='conversation.composer.dock'] > [data-dsh-liv
 body[data-dsh-verdandi] [data-slot='conversation.composer.dock'] > [role='tooltip'] {
   z-index: 30;
   max-width: min(720px, calc(100vw - 32px));
+}
+
+/* The dock's other occupant — the host's context meter — joins the same sheet
+   instead of floating beside it. */
+body[data-dsh-verdandi] [data-composer-dock] > *:not([data-slot]),
+body[data-dsh-verdandi] [data-composer-dock] > *:not([data-slot]) * {
+  background: none !important;
+  box-shadow: none !important;
+}
+
+body[data-dsh-verdandi] [data-composer-dock] > *:not([data-slot]) {
+  position: relative;
+  z-index: 2;
+  flex: 0 0 auto;
+  align-self: center;
+  border-radius: 0 !important;
+}
+
+body[data-dsh-verdandi] [data-composer-dock] > *:not([data-slot]) button[aria-haspopup='dialog'] {
+  gap: 6px;
+  padding: 2px 0 2px 14px !important;
+  color: var(--vd-ink-muted) !important;
+  background: none !important;
+  border: 0 !important;
+  border-left: 1px solid color-mix(in srgb, var(--vd-gold) 30%, transparent) !important;
+  border-radius: 0 !important;
+}
+
+body[data-dsh-verdandi] [data-composer-dock] > *:not([data-slot]) button[aria-haspopup='dialog']:hover {
+  color: var(--vd-ink) !important;
+  background: color-mix(in srgb, var(--vd-gold) 12%, transparent) !important;
+}
+
+body[data-dsh-verdandi] [data-composer-dock] > *:not([data-slot]) svg circle:first-of-type {
+  stroke: color-mix(in srgb, var(--vd-line) 80%, transparent) !important;
+}
+
+body[data-dsh-verdandi] [data-composer-dock] > *:not([data-slot]) svg circle:last-of-type {
+  stroke: var(--vd-crimson) !important;
 }
 
 body[data-dsh-verdandi][data-ds-dark-theme] [data-composer-card] {
@@ -2621,7 +2691,7 @@ body[data-dsh-verdandi] [role='tooltip'] {
   body[data-dsh-verdandi] [data-verdandi-header] > [data-verdandi-decoration='header-veil-corners'],
   body[data-dsh-verdandi] [data-composer-card] > [data-verdandi-decoration='composer-bridal-corners'],
   body[data-dsh-verdandi] [data-composer-card] > [data-verdandi-decoration='composer-veil-inner'],
-  body[data-dsh-verdandi] [data-slot='conversation.chat.node'] [class*='_markdown_'] > [data-verdandi-decoration='assistant-avatar'],
+  body[data-dsh-verdandi] [data-slot='conversation.chat.node'] :is([class*='_markdown_'],[class$='_markdown'],[class*='_markdown ']) > [data-verdandi-decoration='assistant-avatar'],
   body[data-dsh-verdandi] [data-composer-card] > [data-verdandi-decoration^='hero-chibi-'] {
     display: none;
   }
@@ -2630,7 +2700,7 @@ body[data-dsh-verdandi] [role='tooltip'] {
     display: none !important;
   }
 
-  body[data-dsh-verdandi] [data-slot='conversation.chat.node'] [class*='_markdown_']:has(
+  body[data-dsh-verdandi] [data-slot='conversation.chat.node'] :is([class*='_markdown_'],[class$='_markdown'],[class*='_markdown ']):has(
     > [data-verdandi-decoration='assistant-avatar']
   ) {
     margin-left: 0;
@@ -2640,15 +2710,28 @@ body[data-dsh-verdandi] [role='tooltip'] {
     border-radius: 15px !important;
   }
 
-  body[data-dsh-verdandi] [data-slot='conversation.composer.dock'] {
+  body[data-dsh-verdandi] [data-composer-dock] {
     padding-right: 8px;
     padding-left: 34px;
   }
 
-  body[data-dsh-verdandi] [data-slot='conversation.composer.dock']::before {
+  body[data-dsh-verdandi] [data-composer-dock]::before {
     left: 7px;
     width: 20px;
     height: 20px;
+  }
+
+  body[data-dsh-verdandi] [data-slot='conversation.composer.dock'] {
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+
+  body[data-dsh-verdandi] [data-slot='conversation.composer.dock'] > :not(:first-child, [role='tooltip']) {
+    text-align: center;
+  }
+
+  body[data-dsh-verdandi] [data-composer-dock] > *:not([data-slot]) button[aria-haspopup='dialog'] {
+    padding-left: 10px !important;
   }
 
   body[data-dsh-verdandi] [data-slot='conversation.composer.dock'] > [data-dsh-live-tps] {

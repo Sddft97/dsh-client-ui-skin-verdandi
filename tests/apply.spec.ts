@@ -3,12 +3,27 @@ import { apply } from '../src/client/index.js'
 
 class MockContext {
   private disposers: Array<() => void> = []
+  private pending: Array<{ deps: readonly string[]; callback: (ctx: MockContext) => void; child: MockContext }> = []
   constructor(private services: Record<string, unknown> = {}) {}
   get(name: string): unknown {
     return this.services[name]
   }
   effect(fn: () => () => void): void {
     this.disposers.push(fn())
+  }
+  /** Park a callback until every dependency exists, the way cordis parks a fiber. */
+  inject(deps: readonly string[], callback: (ctx: MockContext) => void): void {
+    const child = new MockContext(this.services)
+    this.disposers.push(() => child.disposeAll())
+    if (deps.every((dep) => this.services[dep] !== undefined)) callback(child)
+    else this.pending.push({ deps, callback, child })
+  }
+  /** Make a service available after the fact, the way a later plugin activation does. */
+  provide(name: string, value: unknown): void {
+    this.services[name] = value
+    const ready = this.pending.filter((entry) => entry.deps.every((dep) => this.services[dep] !== undefined))
+    this.pending = this.pending.filter((entry) => !ready.includes(entry))
+    for (const entry of ready) entry.callback(entry.child)
   }
   disposeAll(): void {
     for (const dispose of this.disposers.splice(0)) dispose()
@@ -124,6 +139,16 @@ const sidebarPane = () => document.querySelector<HTMLElement>("[data-pane='sideb
 const conversationPane = () => document.querySelector<HTMLElement>("[data-pane='conversation'], .wSkVaW_root")
 const region = (name: string) => document.querySelector<HTMLElement>(`[data-verdandi-pane='${name}']`)
 
+/**
+ * What a community shim does to a modern shell: stamp the legacy pane
+ * attributes onto the layout columns the host itself never marks.
+ */
+const stampLegacyPanes = (): void => {
+  document.querySelector('.pI_x6G_sidebarCol')?.setAttribute('data-pane', 'sidebar')
+  document.querySelector('.pI_x6G_centerCol')?.setAttribute('data-pane', 'conversation')
+  document.querySelector('.pI_x6G_rightbarCol')?.setAttribute('data-pane', 'details')
+}
+
 /** Run the observer and its scheduled animation frame. */
 const settle = async (): Promise<void> => {
   for (let i = 0; i < 4; i += 1) await new Promise((resolve) => setTimeout(resolve, 5))
@@ -145,6 +170,16 @@ describe.each([['0.1.x', SHELL_1X], ['0.2.0-rc.2', SHELL_2X]])('%s apply/dispose
     expect(document.body.hasAttribute('data-dsh-verdandi')).toBe(true)
     ctx.disposeAll()
     expect(document.body.hasAttribute('data-dsh-verdandi')).toBe(false)
+  })
+
+  it('decorates the new host markdown class with or without a following class', () => {
+    const card = conversationPane()?.querySelector<HTMLElement>("[class*='_markdown_']")
+    expect(card).not.toBeNull()
+    card!.className = 'G5Nw3G_markdown extra'
+    apply(ctx as never)
+    expect(card!.querySelectorAll("[data-verdandi-decoration='assistant-avatar']")).toHaveLength(1)
+    ctx.disposeAll()
+    expect(card!.querySelector("[data-verdandi-decoration='assistant-avatar']")).toBeNull()
   })
 
   it('restores the previous body attribute value', () => {
@@ -169,6 +204,30 @@ describe.each([['0.1.x', SHELL_1X], ['0.2.0-rc.2', SHELL_2X]])('%s apply/dispose
         '--dsw-alias-button-primary-fill': { light: '#8e2438', dark: '#e4cfa0' },
       }),
     )
+    ctx.disposeAll()
+    expect(disposeTheme).toHaveBeenCalledOnce()
+  })
+
+  it('applies the theme token layer when the service activates after the skin', () => {
+    // The theme plugin provides `theme` from its own client half, which can
+    // activate after this one; a one-shot read at apply time misses it and the
+    // skin silently renders on the host's stock brand tokens.
+    const disposeTheme = vi.fn()
+    const overrideTokens = vi.fn(() => disposeTheme)
+    ctx = new MockContext()
+
+    apply(ctx as never)
+    expect(overrideTokens).not.toHaveBeenCalled()
+    expect(document.body.hasAttribute('data-dsh-verdandi')).toBe(true)
+
+    ctx.provide('theme', { overrideTokens })
+    expect(overrideTokens).toHaveBeenCalledWith(
+      '@hjbztlbr/dsh-client-ui-skin-verdandi',
+      expect.objectContaining({
+        '--dsw-alias-brand-primary': { light: '#8e2438', dark: '#e4cfa0' },
+      }),
+    )
+
     ctx.disposeAll()
     expect(disposeTheme).toHaveBeenCalledOnce()
   })
@@ -448,6 +507,45 @@ describe('0.2.0 region resolution', () => {
     expect(region('sidebar')).toBe(document.querySelector('.pI_x6G_sidebarCol'))
     expect(region('conversation')).toBe(document.querySelector('.wSkVaW_root'))
     expect(document.querySelector('[data-verdandi-pane][style*="contents"]')).toBeNull()
+  })
+
+  it('ignores legacy pane attributes a shim stamps onto the modern shell', () => {
+    stampLegacyPanes()
+    apply(ctx as never)
+
+    expect(region('sidebar')).toBe(document.querySelector('.pI_x6G_sidebarCol'))
+    expect(region('conversation')).toBe(document.querySelector('.wSkVaW_root'))
+    expect(region('details')).toBe(document.querySelector('[data-sidebar-right-panel]'))
+    expect(document.querySelector('.pI_x6G_centerCol')?.hasAttribute('data-verdandi-pane')).toBe(false)
+    expect(document.querySelector('.pI_x6G_rightbarCol')?.hasAttribute('data-verdandi-pane')).toBe(false)
+  })
+
+  it('leaves a collapsed right column alone when a shim names it the details pane', () => {
+    stampLegacyPanes()
+    document.querySelector<HTMLElement>('[data-sidebar-right-panel]')!.removeAttribute('data-sidebar-right-open')
+    apply(ctx as never)
+
+    expect(region('details')).toBeNull()
+    const column = document.querySelector('.pI_x6G_rightbarCol')
+    expect(column?.hasAttribute('data-verdandi-pane')).toBe(false)
+    expect(column?.hasAttribute('data-verdandi-details-empty')).toBe(false)
+    expect(column?.querySelector('[data-verdandi-decoration]')).toBeNull()
+  })
+
+  it('resolves no conversation when the main slot hands out a page surface', () => {
+    stampLegacyPanes()
+    document.querySelector('[data-slot="main.conversation"]')?.remove()
+    document.querySelector('[data-slot="main"]')!.insertAdjacentHTML(
+      'beforeend',
+      '<div class="host_pluginPage" data-plugin-panel></div>',
+    )
+    apply(ctx as never)
+
+    expect(region('conversation')).toBeNull()
+    expect(document.body.hasAttribute('data-verdandi-workspace')).toBe(false)
+    expect(document.querySelector('[data-verdandi-stage]')).toBeNull()
+    expect(document.querySelector("[data-verdandi-decoration='workspace-lace']")).toBeNull()
+    expect(document.querySelector('.pI_x6G_centerCol')?.hasAttribute('data-verdandi-pane')).toBe(false)
   })
 
   it('keeps a closed right panel free of details markers and decorations', () => {
