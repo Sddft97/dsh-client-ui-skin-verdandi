@@ -1,0 +1,275 @@
+name: DSH Real-Host Canary
+
+# Free, zero-API-key real-browser compatibility gate against live DeepSeek Harness
+# releases (`latest`, `next`, `alpha`), testing both clean official DSH and an
+# ecosystem preset (`@linxin666/dsh-web-all`).
+#
+# Closed-loop relay with OpenAI Dots (or a human maintainer):
+#   1. Schedule checks npm dist-tags every 6 hours. Unchanged fingerprints skip
+#      the browser matrix in ~15 seconds via Actions cache lookup.
+#   2. When a new DSH release breaks any static contract or live Chromium invariant,
+#      this workflow uploads full-res screenshots + report.json and opens/updates a
+#      deduplicated `dsh-compat` Issue with the upstream GitHub diff link.
+#   3. When OpenAI Dots (or a contributor) opens or pushes commits to a fix PR,
+#      this workflow re-runs the real browser canary against the PR and updates a
+#      sticky PR comment until every assertion turns green.
+
+on:
+  schedule:
+    # Every 6 hours at minute 23 (off top-of-hour stampede)
+    - cron: '23 */6 * * *'
+  pull_request:
+    paths:
+      - 'src/**'
+      - 'scripts/canary/**'
+      - 'package.json'
+      - 'pnpm-lock.yaml'
+      - 'cordis.patch.yml'
+      - 'skin.json'
+      - '.github/workflows/dsh-canary.yml'
+  workflow_dispatch:
+    inputs:
+      dsh_version:
+        description: 'DSH version or npm dist-tag (auto = latest, next, alpha)'
+        required: false
+        default: 'auto'
+        type: string
+      presets:
+        description: 'Comma-separated presets (clean, ecosystem)'
+        required: false
+        default: 'clean,ecosystem'
+        type: string
+      force:
+        description: 'Bypass scheduled pass cache and always run'
+        required: false
+        default: true
+        type: boolean
+
+concurrency:
+  group: dsh-canary-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+  issues: write
+  pull-requests: write
+
+jobs:
+  plan:
+    name: Plan DSH targets
+    runs-on: ubuntu-latest
+    outputs:
+      should_run: ${{ steps.decide.outputs.should_run }}
+      matrix: ${{ steps.resolve.outputs.matrix }}
+      presets: ${{ steps.resolve.outputs.presets }}
+      fingerprint: ${{ steps.resolve.outputs.fingerprint }}
+      compare_map: ${{ steps.resolve.outputs.compare_map }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - name: Resolve target DSH versions and upstream compare links
+        id: resolve
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_DSH_VERSION: ${{ inputs.dsh_version }}
+          INPUT_PRESETS: ${{ inputs.presets }}
+          PR_BRANCH: ${{ github.head_ref }}
+          PR_TITLE: ${{ github.event.pull_request.title }}
+          PR_BODY: ${{ github.event.pull_request.body }}
+          PR_LABELS: ${{ join(github.event.pull_request.labels.*.name, ',') }}
+        run: |
+          if [ "$EVENT_NAME" = "pull_request" ]; then
+            node scripts/canary/resolve-targets.mjs --mode pr --presets "clean,ecosystem"
+          elif [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+            node scripts/canary/resolve-targets.mjs --mode dispatch --dsh "$INPUT_DSH_VERSION" --presets "$INPUT_PRESETS"
+          else
+            node scripts/canary/resolve-targets.mjs --mode schedule --presets "clean,ecosystem"
+          fi
+
+      - name: Check scheduled pass cache
+        id: pass_cache
+        if: github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.force)
+        uses: actions/cache/restore@v4
+        with:
+          path: .canary-pass-stamp
+          key: canary-pass-v1-${{ steps.resolve.outputs.fingerprint }}
+          lookup-only: true
+
+      - name: Decide whether live browser matrix should run
+        id: decide
+        env:
+          CACHE_HIT: ${{ steps.pass_cache.outputs.cache-hit }}
+          FINGERPRINT: ${{ steps.resolve.outputs.fingerprint }}
+          VERSIONS_CSV: ${{ steps.resolve.outputs.versions_csv }}
+          ECOSYSTEM_VERSION: ${{ steps.resolve.outputs.ecosystem_version }}
+        run: |
+          if [ "$CACHE_HIT" = "true" ]; then
+            echo "Fingerprint $FINGERPRINT already verified on a recent run; skipping browser matrix."
+            echo "should_run=false" >> "$GITHUB_OUTPUT"
+            {
+              echo "## DSH Real-Host Canary — Skipped (Already Verified)"
+              echo ""
+              echo "- Fingerprint: \`$FINGERPRINT\`"
+              echo "- Target DSH versions: \`$VERSIONS_CSV\`"
+              echo "- Ecosystem plugin (\`@linxin666/dsh-web-all\`): \`$ECOSYSTEM_VERSION\`"
+            } >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "should_run=true" >> "$GITHUB_OUTPUT"
+          fi
+
+  canary:
+    name: Canary DSH ${{ matrix.version }}
+    needs: plan
+    if: needs.plan.outputs.should_run == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        version: ${{ fromJson(needs.plan.outputs.matrix) }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+
+      - name: Install skin dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Build skin bundle
+        run: pnpm build
+
+      - name: Ensure Chromium is available
+        run: |
+          if command -v google-chrome >/dev/null 2>&1; then
+            echo "Using preinstalled $(command -v google-chrome)"
+          elif command -v chromium >/dev/null 2>&1; then
+            echo "Using preinstalled $(command -v chromium)"
+          else
+            npx --yes playwright install chromium --with-deps
+          fi
+
+      - name: Cache downloaded DSH runtime
+        uses: actions/cache@v4
+        with:
+          path: .canary-cache/dsh/${{ matrix.version }}
+          key: dsh-runtime-v1-${{ runner.os }}-${{ matrix.version }}
+
+      - name: Run real-host headless canary
+        id: run_canary
+        continue-on-error: true
+        env:
+          TARGET_VERSION: ${{ matrix.version }}
+          TARGET_PRESETS: ${{ needs.plan.outputs.presets }}
+        run: |
+          pnpm canary -- --dsh "$TARGET_VERSION" --preset "$TARGET_PRESETS" --out "output/canary-$TARGET_VERSION"
+
+      - name: Upload canary report and screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: canary-${{ matrix.version }}
+          path: output/canary-${{ matrix.version }}
+          if-no-files-found: warn
+          retention-days: 14
+
+      - name: Enforce canary pass status
+        if: steps.run_canary.outcome != 'success'
+        run: |
+          echo "::error::Verdandi canary failed on DSH ${{ matrix.version }}. See uploaded artifact canary-${{ matrix.version }}."
+          exit 1
+
+  report:
+    name: Publish canary report
+    needs: [plan, canary]
+    if: always() && needs.plan.outputs.should_run == 'true' && !cancelled()
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - name: Download all canary artifacts
+        uses: actions/download-artifact@v4
+        with:
+          pattern: canary-*
+          path: canary-results
+          merge-multiple: false
+
+      - name: Write workflow summary
+        env:
+          COMPARE_MAP: ${{ needs.plan.outputs.compare_map }}
+          RUN_ID: ${{ github.run_id }}
+        run: |
+          node scripts/canary/format-github.mjs \
+            --input canary-results \
+            --mode summary \
+            --compare-map "$COMPARE_MAP" \
+            --run-id "$RUN_ID" \
+            >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Sync compatibility Issues (schedule / manual on main)
+        if: >-
+          (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
+          && github.ref == 'refs/heads/main'
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          GITHUB_SHA: ${{ github.sha }}
+          RUN_ID: ${{ github.run_id }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          COMPARE_MAP: ${{ needs.plan.outputs.compare_map }}
+        run: |
+          node scripts/canary/sync-github.mjs \
+            --input canary-results \
+            --mode issues \
+            --compare-map "$COMPARE_MAP"
+
+      - name: Post or update sticky PR comment
+        if: >-
+          github.event_name == 'pull_request'
+          && github.event.pull_request.head.repo.full_name == github.repository
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          GITHUB_SHA: ${{ github.sha }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          RUN_ID: ${{ github.run_id }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          COMPARE_MAP: ${{ needs.plan.outputs.compare_map }}
+        run: |
+          node scripts/canary/sync-github.mjs \
+            --input canary-results \
+            --mode pr-comment \
+            --compare-map "$COMPARE_MAP"
+
+      - name: Save scheduled pass cache when all targets pass
+        if: >-
+          needs.canary.result == 'success'
+          && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
+          && github.ref == 'refs/heads/main'
+        env:
+          FINGERPRINT: ${{ needs.plan.outputs.fingerprint }}
+        run: |
+          printf '%s\n' "$FINGERPRINT" > .canary-pass-stamp
+
+      - name: Persist pass stamp cache
+        if: >-
+          needs.canary.result == 'success'
+          && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
+          && github.ref == 'refs/heads/main'
+        uses: actions/cache/save@v4
+        with:
+          path: .canary-pass-stamp
+          key: canary-pass-v1-${{ needs.plan.outputs.fingerprint }}

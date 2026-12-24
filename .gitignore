@@ -4,4 +4,5 @@ artifacts/
 .playwright-cli/
 output/
 .external/
+.canary-cache/
 .pnpm-store/

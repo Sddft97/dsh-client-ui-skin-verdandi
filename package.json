@@ -72,7 +72,8 @@
     "prepare": "pnpm build",
     "prepublishOnly": "pnpm build && pnpm test && pnpm typecheck",
     "typecheck": "tsc --noEmit",
-    "test": "vitest run"
+    "test": "vitest run",
+    "canary": "node scripts/canary/run.mjs"
   },
   "peerDependencies": {
     "@deepseek-ai/cordis": "^4.0.1"
