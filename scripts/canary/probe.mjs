@@ -128,6 +128,7 @@ const SNAPSHOT_EXPR = `(() => {
       modalOpen: body.hasAttribute('data-verdandi-modal-open'),
     },
     modernShell: document.querySelector("[data-slot='main']") !== null,
+    shimActive: body.hasAttribute('data-canary-community-shim'),
     legacyDataPaneCount: document.querySelectorAll('[data-pane]').length,
     regions: {
       sidebar: desc(sidebar),
@@ -335,6 +336,14 @@ export async function runLiveProbe({ browser, url, outDir, presetName }) {
   screenshots.push(await saveShot(browser, outDir, '01-hero-light.png'))
 
   assert('hero-light', 'modern-shell', heroLight.modernShell, `data-slot="main" present=${heroLight.modernShell}, legacyDataPane=${heroLight.legacyDataPaneCount}`)
+  if (presetName === 'shim') {
+    assert(
+      'hero-light',
+      'community-shim-active-with-legacy-data-pane',
+      heroLight.shimActive && heroLight.legacyDataPaneCount >= 2,
+      `shimActive=${heroLight.shimActive}, legacyDataPaneCount=${heroLight.legacyDataPaneCount}`,
+    )
+  }
   assert('hero-light', 'theme-token-light', heroLight.brandPrimary === '#8e2438', `--dsw-alias-brand-primary=${heroLight.brandPrimary}`)
   assert('hero-light', 'regions-sidebar-conversation',
     Boolean(heroLight.regions.sidebar && heroLight.regions.conversation),

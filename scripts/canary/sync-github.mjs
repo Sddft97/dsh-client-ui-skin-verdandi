@@ -4,15 +4,16 @@
  *
  * Uses only Node 24's built-in `fetch` and the workflow's built-in `GITHUB_TOKEN`
  * (zero third-party API keys).
+ *
+ * Infrastructure errors (`status: 'infra_error'`) are NEVER converted into
+ * `[dsh-compat]` Issues so transient npm/runner faults cannot cause false alarms.
  */
 import { resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
-  formatFailureIssue,
-  formatMatrixTable,
   formatPrComment,
-  issueMarkerFor,
   loadReports,
+  planIssueActions,
   PR_COMMENT_MARKER,
 } from './format-github.mjs'
 
@@ -82,6 +83,13 @@ async function ensureCompatLabel(token, repo) {
 }
 
 async function syncIssues(opts, reports) {
+  const actions = planIssueActions(reports, {
+    compareMap: opts.compareMap,
+    runUrl: opts.runUrl,
+    runId: opts.runId,
+    sha: opts.sha,
+  })
+
   if (!opts.dryRun) await ensureCompatLabel(opts.token, opts.repo)
 
   const openIssues = opts.dryRun
@@ -91,71 +99,61 @@ async function syncIssues(opts, reports) {
         `/repos/${opts.repo}/issues?state=open&labels=${encodeURIComponent(LABEL_NAME)}&per_page=100`,
       )
 
-  for (const report of reports) {
-    const ver = report.dsh?.version ?? 'unknown'
-    const marker = issueMarkerFor(ver)
+  for (const item of actions) {
     const existing = openIssues.find(
-      (issue) => !issue.pull_request && typeof issue.body === 'string' && issue.body.includes(marker),
+      (issue) => !issue.pull_request && typeof issue.body === 'string' && issue.body.includes(item.marker),
     )
 
-    if (report.ok) {
+    if (item.action === 'skip-infra') {
+      console.log(
+        `[sync-github] DSH ${item.version}: INFRA ERROR (${item.reason}) — skipping issue sync to prevent false positive.`,
+      )
+      continue
+    }
+
+    if (item.action === 'resolve') {
       if (!existing) {
-        console.log(`[sync-github] DSH ${ver}: PASS (no open compat issue)`)
+        console.log(`[sync-github] DSH ${item.version}: PASS (no open compat issue)`)
         continue
       }
-      const commentBody = [
-        `Canary is now **PASS** on DeepSeek Harness \`${ver}\`${opts.sha ? ` at commit \`${opts.sha.slice(0, 7)}\`` : ''}.`,
-        ...(opts.runUrl ? [`Workflow run: ${opts.runUrl}`] : []),
-        '',
-        formatMatrixTable([report], { compareMap: opts.compareMap, runId: opts.runId }),
-        '',
-        'Closing this issue automatically.',
-      ].join('\n')
       if (opts.dryRun) {
-        console.log(`[sync-github] [dry-run] Would resolve & close #${existing.number} for DSH ${ver}`)
+        console.log(`[sync-github] [dry-run] Would resolve & close #${existing.number} for DSH ${item.version}`)
       } else {
         await ghRequest(opts.token, `/repos/${opts.repo}/issues/${existing.number}/comments`, {
           method: 'POST',
-          body: { body: commentBody },
+          body: { body: item.comment },
         })
         await ghRequest(opts.token, `/repos/${opts.repo}/issues/${existing.number}`, {
           method: 'PATCH',
           body: { state: 'closed', state_reason: 'completed' },
         })
-        console.log(`[sync-github] Closed resolved issue #${existing.number} for DSH ${ver}`)
+        console.log(`[sync-github] Closed resolved issue #${existing.number} for DSH ${item.version}`)
       }
       continue
     }
 
-    const issue = formatFailureIssue(report, {
-      compareUrl: opts.compareMap[ver],
-      runUrl: opts.runUrl,
-      runId: opts.runId,
-      sha: opts.sha,
-    })
-
     if (existing) {
       if (opts.dryRun) {
-        console.log(`[sync-github] [dry-run] Would update existing issue #${existing.number} for DSH ${ver}`)
+        console.log(`[sync-github] [dry-run] Would update existing issue #${existing.number} for DSH ${item.version}`)
       } else {
         await ghRequest(opts.token, `/repos/${opts.repo}/issues/${existing.number}`, {
           method: 'PATCH',
-          body: { title: issue.title, body: issue.body },
+          body: { title: item.title, body: item.body },
         })
-        console.log(`[sync-github] Updated existing issue #${existing.number} for DSH ${ver}`)
+        console.log(`[sync-github] Updated existing issue #${existing.number} for DSH ${item.version}`)
       }
     } else if (opts.dryRun) {
-      console.log(`[sync-github] [dry-run] Would open new issue: ${issue.title}`)
+      console.log(`[sync-github] [dry-run] Would open new issue: ${item.title}`)
     } else {
       const created = await ghRequest(opts.token, `/repos/${opts.repo}/issues`, {
         method: 'POST',
         body: {
-          title: issue.title,
-          body: issue.body,
+          title: item.title,
+          body: item.body,
           labels: [LABEL_NAME, 'bug'],
         },
       })
-      console.log(`[sync-github] Opened issue #${created.number} for DSH ${ver}: ${created.html_url}`)
+      console.log(`[sync-github] Opened issue #${created.number} for DSH ${item.version}: ${created.html_url}`)
     }
   }
 }

@@ -3,29 +3,33 @@
  *
  * Usage:
  *   pnpm canary -- --dsh 0.3.0-rc.5
- *   pnpm canary -- --dsh 0.4.0-alpha.1 --preset clean,ecosystem
+ *   pnpm canary -- --dsh 0.4.0-rc.1 --preset clean,shim
  *   pnpm canary -- --dsh local --out output/canary-local
- *   pnpm canary -- --dsh next --extra-plugin @linxin666/dsh-web-all
+ *   pnpm canary -- --dsh next --extra-plugin @some-scope/custom-plugin
  *
  * Exit codes:
- *   0  all host-contract and live browser invariants passed
- *   1  one or more invariants failed (structured report written to <out>)
- *   2  usage / setup error
+ *   0  all static host-contract checks and live browser invariants passed
+ *   1  confirmed compatibility regression (`status: "compat_fail"`)
+ *   2  usage error or environment/infrastructure fault (`status: "infra_error"`,
+ *      never converted into a `[dsh-compat]` GitHub Issue)
  */
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { launchHeadlessBrowser } from './cdp.mjs'
 import { auditHostContract } from './host-contract.mjs'
-import { bootIsolatedHost, ensureDshRuntime } from './host-runner.mjs'
+import { bootIsolatedHost, CanaryInfraError, ensureDshRuntime } from './host-runner.mjs'
 import { runLiveProbe } from './probe.mjs'
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..')
+const SHIM_PLUGIN_DIR = join(REPO_ROOT, 'scripts', 'canary', 'fixtures', 'community-shim')
 
 const PRESET_PLUGINS = {
   clean: [],
-  ecosystem: ['@linxin666/dsh-web-all'],
+  shim: [`@verdandi-canary/community-shim@link:${SHIM_PLUGIN_DIR.replace(/\\/g, '/')}`],
 }
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 
 function parseArgs(argv) {
   const opts = {
@@ -36,6 +40,7 @@ function parseArgs(argv) {
     cacheRoot: join(REPO_ROOT, '.canary-cache'),
     keepHome: false,
     auditOnly: false,
+    retries: 1,
   }
 
   const parsedPresets = []
@@ -48,8 +53,9 @@ function parseArgs(argv) {
         '',
         'Options:',
         '  --dsh <spec>             local | semver | dist-tag (latest, next, alpha). Default: local',
-        '  --preset <list>          Comma-separated or repeatable presets: clean, ecosystem. Default: clean',
-        '  --extra-plugin <pkg>     Additional community plugin to include (repeatable)',
+        '  --preset <list>          Comma-separated or repeatable presets: clean, shim. Default: clean',
+        '  --extra-plugin <pkg>     Additional community plugin to include manually (repeatable)',
+        '  --retries <n>            In-run retry count per failing preset (default: 1)',
         '  --out <dir>              Output directory for report.json, summary.md, screenshots',
         '  --cache <dir>            Cache directory for downloaded DSH runtimes (default: .canary-cache)',
         '  --audit-only             Run static host-contract audit only (no browser)',
@@ -69,6 +75,10 @@ function parseArgs(argv) {
       opts.extraPlugins.push(argv[++i])
     } else if (arg.startsWith('--extra-plugin=')) {
       opts.extraPlugins.push(arg.slice(15))
+    } else if (arg === '--retries') {
+      opts.retries = Math.max(0, Number(argv[++i]))
+    } else if (arg.startsWith('--retries=')) {
+      opts.retries = Math.max(0, Number(arg.slice(10)))
     } else if (arg === '--out') {
       opts.outDir = resolve(argv[++i])
     } else if (arg.startsWith('--out=')) {
@@ -89,6 +99,11 @@ function parseArgs(argv) {
   if (parsedPresets.length > 0) opts.presets = [...new Set(parsedPresets)]
 
   for (const preset of opts.presets) {
+    if (preset === 'ecosystem') {
+      throw new Error(
+        'Preset "ecosystem" was removed to eliminate external npm dependency false positives. Use `--preset clean,shim` (zero-dependency local community shim) or pass `--extra-plugin <pkg>` manually.',
+      )
+    }
     if (!Object.hasOwn(PRESET_PLUGINS, preset)) {
       throw new Error(`Unknown preset "${preset}". Supported: ${Object.keys(PRESET_PLUGINS).join(', ')}`)
     }
@@ -98,35 +113,51 @@ function parseArgs(argv) {
 
 function buildMarkdownSummary(report) {
   const lines = []
-  const statusBadge = report.ok ? 'PASS' : 'FAIL'
+  const statusBadge =
+    report.status === 'pass'
+      ? 'PASS'
+      : report.status === 'infra_error'
+        ? 'INFRA ERROR'
+        : 'FAIL'
   lines.push(`# Verdandi Canary Report — DSH \`${report.dsh.version}\` (${statusBadge})`)
   lines.push('')
   lines.push(`- **Skin version**: \`${report.skinVersion}\``)
   lines.push(`- **DSH spec / version**: \`${report.dsh.spec}\` → \`${report.dsh.version}\``)
+  lines.push(`- **Status**: \`${report.status}\``)
   lines.push(`- **Timestamp**: \`${report.timestamp}\``)
   lines.push(`- **Upstream release**: https://github.com/deepseek-ai/deepseek-harness/releases/tag/dsh-v${report.dsh.version}`)
   lines.push('')
 
-  lines.push('## 1. Static Host Contract Audit')
-  lines.push('')
-  lines.push(
-    `- Scanned **${report.contract.scannedPackages}** client packages (${report.contract.scannedFiles} JS files): **${report.contract.ok ? 'PASS' : 'FAIL'}**`,
-  )
-  lines.push(`- Discovered markdown CSS classes: \`${report.contract.discoveredClasses.markdown.join('`, `') || 'none'}\``)
-  lines.push(`- Discovered sidebarCol CSS classes: \`${report.contract.discoveredClasses.sidebarCol.join('`, `') || 'none'}\``)
-  if (report.contract.missingRequired.length > 0) {
-    lines.push('- **Missing REQUIRED markers**:')
-    for (const item of report.contract.missingRequired) {
-      lines.push(`  - \`${item.id}\` (\`${item.needle}\`) — ${item.reason}`)
-    }
+  if (report.infraError) {
+    lines.push('## Infrastructure Error')
+    lines.push('')
+    lines.push(`- **Code**: \`${report.infraError.code}\``)
+    lines.push(`- **Detail**: \`${report.infraError.message.replace(/\r?\n/g, ' ').slice(0, 400)}\``)
+    lines.push('')
   }
-  if (report.contract.missingAdvisory.length > 0) {
-    lines.push('- Missing advisory markers:')
-    for (const item of report.contract.missingAdvisory) {
-      lines.push(`  - \`${item.id}\` (\`${item.needle}\`) — ${item.reason}`)
+
+  if (report.contract) {
+    lines.push('## 1. Static Host Contract Audit')
+    lines.push('')
+    lines.push(
+      `- Scanned **${report.contract.scannedPackages}** client packages (${report.contract.scannedFiles} JS files): **${report.contract.ok ? 'PASS' : 'FAIL'}**`,
+    )
+    lines.push(`- Discovered markdown CSS classes: \`${report.contract.discoveredClasses.markdown.join('`, `') || 'none'}\``)
+    lines.push(`- Discovered sidebarCol CSS classes: \`${report.contract.discoveredClasses.sidebarCol.join('`, `') || 'none'}\``)
+    if (report.contract.missingRequired.length > 0) {
+      lines.push('- **Missing REQUIRED markers**:')
+      for (const item of report.contract.missingRequired) {
+        lines.push(`  - \`${item.id}\` (\`${item.needle}\`) — ${item.reason}`)
+      }
     }
+    if (report.contract.missingAdvisory.length > 0) {
+      lines.push('- Missing advisory markers:')
+      for (const item of report.contract.missingAdvisory) {
+        lines.push(`  - \`${item.id}\` (\`${item.needle}\`) — ${item.reason}`)
+      }
+    }
+    lines.push('')
   }
-  lines.push('')
 
   if (report.presets.length > 0) {
     lines.push('## 2. Live Browser Canary Runs')
@@ -135,8 +166,15 @@ function buildMarkdownSummary(report) {
       const pluginsLabel = Object.keys(run.extraPlugins).length > 0
         ? Object.entries(run.extraPlugins).map(([k, v]) => `${k}@${v}`).join(', ')
         : 'none (clean official DSH)'
-      lines.push(`### Preset: \`${run.preset}\` — **${run.ok ? 'PASS' : 'FAIL'}** (${run.passed}/${run.total})`)
+      const runBadge =
+        run.status === 'pass'
+          ? run.recoveredOnRetry ? 'PASS (recovered on retry)' : 'PASS'
+          : run.status === 'infra_error'
+            ? 'INFRA ERROR'
+            : 'FAIL'
+      lines.push(`### Preset: \`${run.preset}\` — **${runBadge}** (${run.passed}/${run.total})`)
       lines.push(`- Extra plugins: ${pluginsLabel}`)
+      lines.push(`- Attempts: ${run.attempts ?? 1}`)
       if (run.error) {
         lines.push(`- **Fatal error**: \`${run.error}\``)
       }
@@ -162,6 +200,79 @@ function buildMarkdownSummary(report) {
   return lines.join('\n')
 }
 
+async function runPresetOnce({ runtime, preset, extraPlugins, presetOut, keepHome }) {
+  let host = null
+  let browser = null
+  try {
+    console.log('[canary] Booting isolated dsh web instance...')
+    host = await bootIsolatedHost({
+      runtime,
+      repoRoot: REPO_ROOT,
+      extraPlugins,
+      keepHome,
+    })
+    console.log(`[canary] dsh web ready (port bound, isolated home: ${host.dshHome})`)
+
+    try {
+      browser = await launchHeadlessBrowser({ width: 1600, height: 1000 })
+    } catch (error) {
+      throw new CanaryInfraError(
+        `Headless Chromium launch failed: ${error instanceof Error ? error.message : String(error)}`,
+        { code: 'browser_launch', cause: error },
+      )
+    }
+    console.log(`[canary] Headless Chromium ready (${browser.executablePath})`)
+
+    const result = await runLiveProbe({
+      browser,
+      url: host.url,
+      outDir: presetOut,
+      presetName: preset,
+    })
+
+    return {
+      ...result,
+      status: result.ok ? 'pass' : 'compat_fail',
+      failureKind: result.ok ? null : 'compat',
+      infraCode: null,
+      extraPlugins: host.resolvedExtraPlugins,
+      error: null,
+      hostLogs: result.ok ? null : host.getLogs(),
+    }
+  } catch (error) {
+    const isInfra = error instanceof CanaryInfraError
+    const message = error instanceof Error ? error.message : String(error)
+    return {
+      preset,
+      ok: false,
+      status: isInfra ? 'infra_error' : 'compat_fail',
+      failureKind: isInfra ? 'infra' : 'compat',
+      infraCode: isInfra ? error.code : null,
+      passed: 0,
+      total: 1,
+      failedChecks: [{ stage: isInfra ? 'infra' : 'boot', id: isInfra ? error.code : 'fatal', passed: false, detail: message }],
+      checks: [{ stage: isInfra ? 'infra' : 'boot', id: isInfra ? error.code : 'fatal', passed: false, detail: message }],
+      screenshots: [],
+      notes: [],
+      extraPlugins: host?.resolvedExtraPlugins ?? {},
+      error: message,
+      hostLogs: host?.getLogs?.() ?? null,
+    }
+  } finally {
+    if (browser) await browser.close()
+    if (host) await host.close()
+  }
+}
+
+function writeReportFiles(outDir, report) {
+  mkdirSync(outDir, { recursive: true })
+  const reportJsonPath = join(outDir, 'report.json')
+  const summaryMdPath = join(outDir, 'summary.md')
+  writeFileSync(reportJsonPath, JSON.stringify(report, null, 2) + '\n')
+  writeFileSync(summaryMdPath, buildMarkdownSummary(report) + '\n')
+  return { reportJsonPath, summaryMdPath }
+}
+
 async function main() {
   const opts = parseArgs(process.argv.slice(2))
 
@@ -170,16 +281,40 @@ async function main() {
   }
 
   const skinPkg = JSON.parse(readFileSync(join(REPO_ROOT, 'package.json'), 'utf8'))
+  const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19)
 
   console.log(`[canary] Resolving DSH runtime (${opts.dsh})...`)
-  const runtime = ensureDshRuntime({ spec: opts.dsh, cacheRoot: opts.cacheRoot })
+  let runtime
+  try {
+    runtime = await ensureDshRuntime({ spec: opts.dsh, cacheRoot: opts.cacheRoot })
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error)
+    const code = error instanceof CanaryInfraError ? error.code : 'runtime_resolve'
+    const fallbackOut = opts.outDir ?? join(REPO_ROOT, 'output', 'canary', `${stamp}-${opts.dsh.replace(/[^a-z0-9.-]/gi, '-')}`)
+    const infraReport = {
+      ok: false,
+      status: 'infra_error',
+      timestamp: new Date().toISOString(),
+      skinVersion: skinPkg.version,
+      dsh: { spec: opts.dsh, version: opts.dsh },
+      infraError: { code, message },
+      contract: null,
+      presets: [],
+    }
+    const { reportJsonPath, summaryMdPath } = writeReportFiles(fallbackOut, infraReport)
+    console.error(`[canary] Infrastructure error (${code}): ${message}`)
+    console.log(`[canary] Overall: INFRA ERROR`)
+    console.log(`[canary] Report:  ${reportJsonPath}`)
+    console.log(`[canary] Summary: ${summaryMdPath}`)
+    process.exit(2)
+  }
+
   console.log(`[canary] Target DSH: ${runtime.version} (${runtime.packageDir})`)
 
-  const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19)
   const outDir = opts.outDir ?? join(REPO_ROOT, 'output', 'canary', `${stamp}-${runtime.version}`)
   mkdirSync(outDir, { recursive: true })
 
-  // Step 1: Static Host Contract Audit
+  // Step 1: Static Host Contract Audit (100% deterministic)
   console.log('[canary] Running static host contract audit...')
   const contract = auditHostContract(runtime.packageDir)
   console.log(
@@ -190,6 +325,7 @@ async function main() {
   }
 
   const presetRuns = []
+  const maxAttempts = 1 + opts.retries
 
   if (!opts.auditOnly) {
     for (const preset of opts.presets) {
@@ -198,86 +334,74 @@ async function main() {
       mkdirSync(presetOut, { recursive: true })
 
       console.log(`\n[canary] === Preset "${preset}" (extra plugins: ${extraPlugins.join(', ') || 'none'}) ===`)
-      let host = null
-      let browser = null
-      try {
-        console.log('[canary] Booting isolated dsh web instance...')
-        host = await bootIsolatedHost({
+
+      let finalRun = null
+      for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+        if (attempt > 1) {
+          console.log(`[canary] Retry attempt ${attempt}/${maxAttempts} for preset "${preset}" in a fresh isolated DSH_HOME...`)
+        }
+        const run = await runPresetOnce({
           runtime,
-          repoRoot: REPO_ROOT,
+          preset,
           extraPlugins,
+          presetOut,
           keepHome: opts.keepHome,
         })
-        console.log(`[canary] dsh web ready (port bound, isolated home: ${host.dshHome})`)
+        finalRun = {
+          ...run,
+          attempts: attempt,
+          recoveredOnRetry: attempt > 1 && run.status === 'pass',
+        }
+        if (run.status === 'pass') break
+        if (attempt < maxAttempts) {
+          const delayMs = run.status === 'infra_error' ? 8000 : 3000
+          console.warn(
+            `[canary] Preset "${preset}" returned ${run.status} on attempt ${attempt}/${maxAttempts}; retrying in ${delayMs / 1000}s...`,
+          )
+          await sleep(delayMs)
+        }
+      }
 
-        browser = await launchHeadlessBrowser({ width: 1600, height: 1000 })
-        console.log(`[canary] Headless Chromium ready (${browser.executablePath})`)
+      presetRuns.push(finalRun)
 
-        const result = await runLiveProbe({
-          browser,
-          url: host.url,
-          outDir: presetOut,
-          presetName: preset,
-        })
-
-        presetRuns.push({
-          ...result,
-          extraPlugins: host.resolvedExtraPlugins,
-          error: null,
-          hostLogs: result.ok ? null : host.getLogs(),
-        })
-
-        for (const check of result.checks) {
+      if (finalRun.error) {
+        console.error(`[canary] Preset "${preset}" ${finalRun.status}: ${finalRun.error}`)
+      } else {
+        for (const check of finalRun.checks) {
           const mark = check.passed ? 'PASS' : 'FAIL'
           console.log(`  [${mark}] ${check.stage}/${check.id}${check.passed ? '' : ` -> ${check.detail}`}`)
         }
-        console.log(`[canary] Preset "${preset}" result: ${result.ok ? 'PASS' : 'FAIL'} (${result.passed}/${result.total})`)
-      } catch (error) {
-        const message = error instanceof Error ? error.message : String(error)
-        console.error(`[canary] Preset "${preset}" fatal error: ${message}`)
-        presetRuns.push({
-          preset,
-          ok: false,
-          passed: 0,
-          total: 1,
-          failedChecks: [{ stage: 'boot', id: 'fatal', passed: false, detail: message }],
-          checks: [{ stage: 'boot', id: 'fatal', passed: false, detail: message }],
-          screenshots: [],
-          notes: [],
-          extraPlugins: host?.resolvedExtraPlugins ?? {},
-          error: message,
-          hostLogs: host?.getLogs?.() ?? null,
-        })
-      } finally {
-        if (browser) await browser.close()
-        if (host) await host.close()
       }
+      const label = finalRun.recoveredOnRetry ? 'PASS (recovered on retry)' : finalRun.status.toUpperCase()
+      console.log(`[canary] Preset "${preset}" result: ${label} (${finalRun.passed}/${finalRun.total})`)
     }
   }
 
-  const allOk = contract.ok && presetRuns.every((run) => run.ok)
+  const compatFailed = !contract.ok || presetRuns.some((run) => run.status === 'compat_fail')
+  const infraFailed = !compatFailed && presetRuns.some((run) => run.status === 'infra_error')
+  const status = compatFailed ? 'compat_fail' : infraFailed ? 'infra_error' : 'pass'
+
   const report = {
-    ok: allOk,
+    ok: status === 'pass',
+    status,
     timestamp: new Date().toISOString(),
     skinVersion: skinPkg.version,
     dsh: {
       spec: runtime.spec,
       version: runtime.version,
     },
+    infraError: null,
     contract,
     presets: presetRuns,
   }
 
-  const reportJsonPath = join(outDir, 'report.json')
-  const summaryMdPath = join(outDir, 'summary.md')
-  writeFileSync(reportJsonPath, JSON.stringify(report, null, 2) + '\n')
-  writeFileSync(summaryMdPath, buildMarkdownSummary(report) + '\n')
+  const { reportJsonPath, summaryMdPath } = writeReportFiles(outDir, report)
 
-  console.log(`\n[canary] Overall: ${allOk ? 'PASS' : 'FAIL'}`)
+  console.log(`\n[canary] Overall: ${status.toUpperCase()}`)
   console.log(`[canary] Report:  ${reportJsonPath}`)
   console.log(`[canary] Summary: ${summaryMdPath}`)
 
-  process.exit(allOk ? 0 : 1)
+  process.exit(status === 'pass' ? 0 : status === 'compat_fail' ? 1 : 2)
 }
 
 main().catch((error) => {

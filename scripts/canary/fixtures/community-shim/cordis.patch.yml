@@ -1,0 +1,5 @@
+# Canary fixture plugin patch: simulates a community shim plugin loaded alongside
+# the Verdandi skin inside a real `dsh web` profile without any external npm packages.
+- insert:
+    - id: verdandi-canary-community-shim
+      name: '@verdandi-canary/community-shim'

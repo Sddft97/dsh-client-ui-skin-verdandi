@@ -1,0 +1,21 @@
+{
+  "name": "@verdandi-canary/community-shim",
+  "description": "Zero-dependency local DSH canary fixture plugin that reproduces legacy community data-pane column shims without relying on external npm packages.",
+  "version": "0.0.1",
+  "private": true,
+  "type": "module",
+  "main": "lib/index.js",
+  "exports": {
+    ".": "./lib/index.js",
+    "./client": "./lib/client.js",
+    "./package.json": "./package.json"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web"
+    }
+  }
+}

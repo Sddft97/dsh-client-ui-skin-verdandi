@@ -1,18 +1,18 @@
 name: DSH Real-Host Canary
 
 # Free, zero-API-key real-browser compatibility gate against live DeepSeek Harness
-# releases (`latest`, `next`, `alpha`), testing both clean official DSH and an
-# ecosystem preset (`@linxin666/dsh-web-all`).
+# releases (`latest`, `next`, `alpha`), testing both clean official DSH (`clean`)
+# and a zero-external-dependency in-repo community shim fixture (`shim`).
 #
-# Closed-loop relay with OpenAI Dots (or a human maintainer):
-#   1. Schedule checks npm dist-tags every 6 hours. Unchanged fingerprints skip
-#      the browser matrix in ~15 seconds via Actions cache lookup.
-#   2. When a new DSH release breaks any static contract or live Chromium invariant,
-#      this workflow uploads full-res screenshots + report.json and opens/updates a
-#      deduplicated `dsh-compat` Issue with the upstream GitHub diff link.
-#   3. When OpenAI Dots (or a contributor) opens or pushes commits to a fix PR,
-#      this workflow re-runs the real browser canary against the PR and updates a
-#      sticky PR comment until every assertion turns green.
+# Anti-false-positive safeguards:
+#   1. Zero third-party community npm packages in CI: `clean` and `shim` link only
+#      local workspace packages with `autoInstallPeers: false` and `--offline`.
+#   2. 15-minute publish cool-down on scheduled runs avoids npm multi-package
+#      monorepo propagation races right after a fresh DSH release.
+#   3. Explicit fault taxonomy: environment/registry errors (`infra_error`, exit 2)
+#      are NEVER converted into `[dsh-compat]` Issues and never poison the pass cache.
+#   4. Automatic 1x in-job retry in a fresh isolated `DSH_HOME` filters out
+#      transient headless-runner hydration flakes before confirming a regression.
 
 on:
   schedule:
@@ -35,9 +35,9 @@ on:
         default: 'auto'
         type: string
       presets:
-        description: 'Comma-separated presets (clean, ecosystem)'
+        description: 'Comma-separated presets (clean, shim)'
         required: false
-        default: 'clean,ecosystem'
+        default: 'clean,shim'
         type: string
       force:
         description: 'Bypass scheduled pass cache and always run'
@@ -84,31 +84,42 @@ jobs:
           PR_LABELS: ${{ join(github.event.pull_request.labels.*.name, ',') }}
         run: |
           if [ "$EVENT_NAME" = "pull_request" ]; then
-            node scripts/canary/resolve-targets.mjs --mode pr --presets "clean,ecosystem"
+            node scripts/canary/resolve-targets.mjs --mode pr --presets "clean,shim"
           elif [ "$EVENT_NAME" = "workflow_dispatch" ]; then
             node scripts/canary/resolve-targets.mjs --mode dispatch --dsh "$INPUT_DSH_VERSION" --presets "$INPUT_PRESETS"
           else
-            node scripts/canary/resolve-targets.mjs --mode schedule --presets "clean,ecosystem"
+            node scripts/canary/resolve-targets.mjs --mode schedule --presets "clean,shim" --min-age-minutes 15
           fi
 
       - name: Check scheduled pass cache
         id: pass_cache
-        if: github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.force)
+        if: >-
+          steps.resolve.outputs.has_targets == 'true'
+          && (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.force))
         uses: actions/cache/restore@v4
         with:
           path: .canary-pass-stamp
-          key: canary-pass-v1-${{ steps.resolve.outputs.fingerprint }}
+          key: canary-pass-v2-${{ steps.resolve.outputs.fingerprint }}
           lookup-only: true
 
       - name: Decide whether live browser matrix should run
         id: decide
         env:
+          HAS_TARGETS: ${{ steps.resolve.outputs.has_targets }}
           CACHE_HIT: ${{ steps.pass_cache.outputs.cache-hit }}
           FINGERPRINT: ${{ steps.resolve.outputs.fingerprint }}
           VERSIONS_CSV: ${{ steps.resolve.outputs.versions_csv }}
-          ECOSYSTEM_VERSION: ${{ steps.resolve.outputs.ecosystem_version }}
+          DEFERRED_CSV: ${{ steps.resolve.outputs.deferred_csv }}
         run: |
-          if [ "$CACHE_HIT" = "true" ]; then
+          if [ "$HAS_TARGETS" != "true" ]; then
+            echo "All candidate DSH versions are inside the publish cool-down window; deferring to the next scheduled cycle."
+            echo "should_run=false" >> "$GITHUB_OUTPUT"
+            {
+              echo "## DSH Real-Host Canary — Deferred (Publish Cool-Down)"
+              echo ""
+              echo "- Deferred versions (<15m old): \`$DEFERRED_CSV\`"
+            } >> "$GITHUB_STEP_SUMMARY"
+          elif [ "$CACHE_HIT" = "true" ]; then
             echo "Fingerprint $FINGERPRINT already verified on a recent run; skipping browser matrix."
             echo "should_run=false" >> "$GITHUB_OUTPUT"
             {
@@ -116,10 +127,17 @@ jobs:
               echo ""
               echo "- Fingerprint: \`$FINGERPRINT\`"
               echo "- Target DSH versions: \`$VERSIONS_CSV\`"
-              echo "- Ecosystem plugin (\`@linxin666/dsh-web-all\`): \`$ECOSYSTEM_VERSION\`"
+              if [ -n "$DEFERRED_CSV" ]; then
+                echo "- Deferred versions (<15m old): \`$DEFERRED_CSV\`"
+              fi
             } >> "$GITHUB_STEP_SUMMARY"
           else
             echo "should_run=true" >> "$GITHUB_OUTPUT"
+            if [ -n "$DEFERRED_CSV" ]; then
+              {
+                echo "> Deferred freshly published DSH versions (<15m old) to avoid npm propagation races: \`$DEFERRED_CSV\`"
+              } >> "$GITHUB_STEP_SUMMARY"
+            fi
           fi
 
   canary:
@@ -131,7 +149,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        version: ${{ fromJson(needs.plan.outputs.matrix) }}
+        version: ${{ fromJson(needs.plan.outputs.should_run == 'true' && needs.plan.outputs.matrix || '["skip"]') }}
     steps:
       - uses: actions/checkout@v4
 
@@ -166,12 +184,15 @@ jobs:
 
       - name: Run real-host headless canary
         id: run_canary
-        continue-on-error: true
         env:
           TARGET_VERSION: ${{ matrix.version }}
           TARGET_PRESETS: ${{ needs.plan.outputs.presets }}
         run: |
-          pnpm canary -- --dsh "$TARGET_VERSION" --preset "$TARGET_PRESETS" --out "output/canary-$TARGET_VERSION"
+          set +e
+          pnpm canary -- --dsh "$TARGET_VERSION" --preset "$TARGET_PRESETS" --retries 1 --out "output/canary-$TARGET_VERSION"
+          rc=$?
+          echo "exit_code=$rc" >> "$GITHUB_OUTPUT"
+          exit 0
 
       - name: Upload canary report and screenshots
         if: always()
@@ -183,10 +204,23 @@ jobs:
           retention-days: 14
 
       - name: Enforce canary pass status
-        if: steps.run_canary.outcome != 'success'
+        env:
+          EXIT_CODE: ${{ steps.run_canary.outputs.exit_code }}
+          EVENT_NAME: ${{ github.event_name }}
+          TARGET_VERSION: ${{ matrix.version }}
         run: |
-          echo "::error::Verdandi canary failed on DSH ${{ matrix.version }}. See uploaded artifact canary-${{ matrix.version }}."
-          exit 1
+          if [ "$EXIT_CODE" = "0" ]; then
+            exit 0
+          elif [ "$EXIT_CODE" = "2" ] && [ "$EVENT_NAME" = "schedule" ]; then
+            echo "::warning::Verdandi canary hit a transient infrastructure/environment error on DSH $TARGET_VERSION; no [dsh-compat] Issue will be opened and pass cache will not be updated."
+            exit 0
+          elif [ "$EXIT_CODE" = "2" ]; then
+            echo "::error::Verdandi canary hit an infrastructure error on DSH $TARGET_VERSION. Inspect artifact canary-$TARGET_VERSION and re-run."
+            exit 1
+          else
+            echo "::error::Verdandi canary detected a compatibility regression on DSH $TARGET_VERSION. See uploaded artifact canary-$TARGET_VERSION."
+            exit 1
+          fi
 
   report:
     name: Publish canary report
@@ -206,6 +240,14 @@ jobs:
           pattern: canary-*
           path: canary-results
           merge-multiple: false
+
+      - name: Evaluate canary gate status
+        id: gate
+        run: |
+          node scripts/canary/format-github.mjs \
+            --input canary-results \
+            --mode gate-status \
+            --github-output "$GITHUB_OUTPUT"
 
       - name: Write workflow summary
         env:
@@ -256,7 +298,8 @@ jobs:
 
       - name: Save scheduled pass cache when all targets pass
         if: >-
-          needs.canary.result == 'success'
+          steps.gate.outputs.all_passed == 'true'
+          && needs.canary.result == 'success'
           && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
           && github.ref == 'refs/heads/main'
         env:
@@ -266,10 +309,11 @@ jobs:
 
       - name: Persist pass stamp cache
         if: >-
-          needs.canary.result == 'success'
+          steps.gate.outputs.all_passed == 'true'
+          && needs.canary.result == 'success'
           && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
           && github.ref == 'refs/heads/main'
         uses: actions/cache/save@v4
         with:
           path: .canary-pass-stamp
-          key: canary-pass-v1-${{ needs.plan.outputs.fingerprint }}
+          key: canary-pass-v2-${{ needs.plan.outputs.fingerprint }}
