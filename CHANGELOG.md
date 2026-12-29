@@ -11,6 +11,16 @@ and its section below is kept as the record of that. `.github/workflows/release-
 enforces the first two on every tag push; the checklist in `RELEASING.md` covers
 the rest.
 
+## [0.2.1] - 2026-12-29
+
+### Fixed
+
+- Hidden plugin commands such as BTW history lookups no longer leave empty
+  crimson bars below the last reply. A command row reappears as soon as it
+  has content. Verified in light and dark mode with DeepSeek Harness
+  `0.4.0-rc.1` and BTW `1.6.2`. Both empty rows collapsed to zero height,
+  and the visible command card kept its original size.
+
 ## [0.2.0] - 2026-12-24
 
 ### Fixed
