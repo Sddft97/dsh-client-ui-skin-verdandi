@@ -1351,6 +1351,15 @@ body[data-dsh-verdandi] [data-slot='conversation.chat.node'] :is(
   --dsw-alias-label-tertiary: #dcbfc7;
 }
 
+/* A command renderer (e.g. btw-history) can return null. Its slot anchor
+   survives inside the painted call row. Collapse the flow item too so its
+   inter-row gap disappears until the command actually renders content. */
+body[data-dsh-verdandi] [data-chat-flow-kind='command']:has(
+  > [data-slot='conversation.chat.node'] > [class*='_callRow'] > [data-slot='conversation.chat.commandview']:only-child:empty
+) {
+  display: none;
+}
+
 body[data-dsh-verdandi] [data-verdandi-pane='conversation'] :is(
   [aria-label='轨迹时间线'],
   [aria-label='Trajectory timeline']

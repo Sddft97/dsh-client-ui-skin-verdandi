@@ -484,6 +484,34 @@ describe('verdandi compatibility guardrails', () => {
     expect(CSS).not.toMatch(/-webkit-text-stroke/)
   })
 
+  it('collapses only empty command views and restores the row when content arrives', () => {
+    const style = document.createElement('style')
+    style.textContent = CSS
+    const row = document.createElement('div')
+    row.dataset.chatFlowKind = 'command'
+    row.innerHTML = `<div data-slot="conversation.chat.node"><div class="host_callRow">
+      <div data-slot="conversation.chat.commandview" style="display:contents"></div>
+    </div></div>`
+    const view = row.querySelector('[data-slot="conversation.chat.commandview"]')!
+    document.head.append(style)
+    document.body.append(row)
+    document.body.setAttribute('data-dsh-verdandi', '')
+    try {
+      expect(getComputedStyle(row).display).toBe('none')
+      view.textContent = 'Command result'
+      expect(getComputedStyle(row).display).not.toBe('none')
+      view.replaceChildren(document.createElement('button'))
+      expect(getComputedStyle(row).display).not.toBe('none')
+      view.replaceChildren()
+      row.dataset.chatFlowKind = 'tool'
+      expect(getComputedStyle(row).display).not.toBe('none')
+    } finally {
+      row.remove()
+      style.remove()
+      document.body.removeAttribute('data-dsh-verdandi')
+    }
+  })
+
   it('stops the archive bar tokens at the collapsed header', () => {
     // Every tool card wraps its expanded body in `*_bodyWrap`, and that body
     // paints the host's (light) code surface. Leaving it with the bar's
